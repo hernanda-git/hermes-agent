@@ -391,7 +391,10 @@ if [ -n "$(git -C "$GIT_ROOT" status --porcelain)" ]; then
   echo '[sandbox] warning: current folder is dirty; creating a temporary fake commit for main' >&2
   SNAPSHOT_REPO="$(mktemp -d -t hermes-sandbox-snapshot.XXXXXX)"
   git -C "$SNAPSHOT_REPO" init -q
-  git -C "$SNAPSHOT_REPO" fetch -q "$GIT_ROOT" "$COMMIT"
+  # --update-shallow: GIT_ROOT may itself be a shallow clone (e.g. a CI
+  # checkout with fetch-depth: 1) -- see the comment on the SOURCE_REPO fetch
+  # below for why plain --force is not enough there.
+  git -C "$SNAPSHOT_REPO" fetch -q --update-shallow "$GIT_ROOT" "$COMMIT"
   git -C "$SNAPSHOT_REPO" config user.name 'Hermes sandbox'
   git -C "$SNAPSHOT_REPO" config user.email 'sandbox@invalid'
   GIT_DIR="$SNAPSHOT_REPO/.git" GIT_WORK_TREE="$GIT_ROOT" git read-tree "$COMMIT"
@@ -409,11 +412,17 @@ if [ -n "$(git -C "$GIT_ROOT" status --porcelain)" ]; then
 fi
 
 if [ -n "$INSTALL_REF" ]; then
-  git --git-dir="$FAKE_REPO" fetch -q --force "$SOURCE_REPO" \
+  # --update-shallow: SOURCE_REPO is $GIT_ROOT in the common (clean-tree) case,
+  # which may itself be a shallow clone (a CI checkout with fetch-depth: 1, or
+  # any shallow local clone). Fetching a shallow commit into a brand-new ref
+  # on FAKE_REPO otherwise fails with "shallow roots are not allowed to be
+  # updated" even with --force -- --force only covers non-fast-forward
+  # updates, not the shallow-graph safety check.
+  git --git-dir="$FAKE_REPO" fetch -q --force --update-shallow "$SOURCE_REPO" \
     "$SOURCE_REF:refs/hermes-sandbox/next"
   printf '%s\n' "$SOURCE_REF" > "$SANDBOX_ROOT/root/promote-main"
 else
-  git --git-dir="$FAKE_REPO" fetch -q --force "$SOURCE_REPO" \
+  git --git-dir="$FAKE_REPO" fetch -q --force --update-shallow "$SOURCE_REPO" \
     "$SOURCE_REF:refs/heads/main"
 fi
 git --git-dir="$FAKE_REPO" symbolic-ref HEAD refs/heads/main
